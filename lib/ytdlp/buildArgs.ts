@@ -10,6 +10,17 @@ export function formatCookiesFromBrowser(spec: CookiesFromBrowser): string {
   return value;
 }
 
+/**
+ * The old UI default `en.*,en` matched every machine-translated track
+ * (`en-ar`, `en-fr`, …) because --sub-langs entries are regexes. Requesting
+ * them all in a burst trips YouTube's rate limit (HTTP 429), so collapse the
+ * legacy value to the plain `en` code.
+ */
+function resolveSubLangs(raw: string | undefined): string {
+  const value = raw?.trim();
+  return !value || value === "en.*,en" ? "en" : value;
+}
+
 function resolveFormat(options: DownloadOptions): string | undefined {
   if (options.format) return options.format;
   if (
@@ -57,7 +68,11 @@ export function buildArgs(options: DownloadOptions): string[] {
     args.push("--skip-download");
     args.push("--write-subs");
     if (options.writeAutoSubs !== false) args.push("--write-auto-subs");
-    args.push("--sub-langs", options.subLangs?.trim() || "en.*,en");
+    // NOTE: --sub-langs entries are regexes matched with fullmatch, so "en.*"
+    // matches every machine-translated track (en-ar, en-fr, ...). Requesting
+    // all of them in a burst makes YouTube answer HTTP 429, so default to the
+    // plain "en" code, which matches only "en".
+    args.push("--sub-langs", resolveSubLangs(options.subLangs));
   } else if (extractAudio) {
     args.push("-x");
     if (options.audioFormat) args.push("--audio-format", options.audioFormat);
@@ -73,7 +88,7 @@ export function buildArgs(options: DownloadOptions): string[] {
   if (!isSubs) {
     if (options.writeSubs) args.push("--write-subs");
     if (options.writeAutoSubs) args.push("--write-auto-subs");
-    if (options.subLangs) args.push("--sub-langs", options.subLangs);
+    if (options.subLangs) args.push("--sub-langs", resolveSubLangs(options.subLangs));
     if (options.embedSubs) args.push("--embed-subs");
     if (options.embedThumbnail) args.push("--embed-thumbnail");
     if (options.embedMetadata) args.push("--embed-metadata");
@@ -81,6 +96,12 @@ export function buildArgs(options: DownloadOptions): string[] {
     if (options.sponsorblockRemove) {
       args.push("--sponsorblock-remove", options.sponsorblockRemove);
     }
+  }
+
+  // Space out subtitle fetches. Requesting many tracks back-to-back trips
+  // YouTube's rate limit (HTTP 429); a short pause keeps bulk downloads alive.
+  if (isSubs || options.writeSubs || options.writeAutoSubs) {
+    args.push("--sleep-subtitles", "1");
   }
 
   const resolved = resolveOutputTemplate(options);

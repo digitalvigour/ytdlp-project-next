@@ -51,7 +51,7 @@ export function FormatOptions({
         extractAudio: false,
         writeSubs: true,
         writeAutoSubs: true,
-        subLangs: options.subLangs || "en.*,en",
+        subLangs: options.subLangs || "en",
         embedSubs: false,
         embedThumbnail: false,
         embedMetadata: false,
@@ -174,7 +174,7 @@ export function FormatOptions({
                     onPatch({
                       writeSubs: true,
                       writeAutoSubs: true,
-                      subLangs: "en.*,en",
+                      subLangs: "en",
                     });
                   } else if (v === "all") {
                     onPatch({

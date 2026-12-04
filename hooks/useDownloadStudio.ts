@@ -183,7 +183,7 @@ export function useDownloadStudio() {
             : options.writeAutoSubs,
         subLangs:
           options.downloadMode === "subs"
-            ? options.subLangs || "en.*,en"
+            ? options.subLangs || "en"
             : options.subLangs,
       };
       await startDownload({
