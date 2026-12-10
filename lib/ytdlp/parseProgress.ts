@@ -209,21 +209,26 @@ export function formatBytes(bytes: number): string {
   return `${Math.round(bytes)}B`;
 }
 
+/** Combined size across known parts (video + audio), or the single known size. */
 export function formatPartsSize(parts: DownloadPart[]): string {
   if (!parts.length) return "—";
-  const labeled = parts
-    .filter((p) => p.size)
-    .map((p) => `${p.label} ${p.size}`);
-  if (!labeled.length) return "—";
-
   const bytes = parts.map((p) =>
     p.size ? parseSizeToBytes(p.size) : null,
   );
-  if (bytes.every((b) => b != null && b > 0) && parts.length > 1) {
-    const total = formatBytes(bytes.reduce<number>((a, b) => a + (b ?? 0), 0));
-    return `${labeled.join(" · ")} · ${total} total`;
+  const known = bytes.filter((b): b is number => b != null && b > 0);
+  if (known.length === parts.length && known.length > 0) {
+    return formatBytes(known.reduce((a, b) => a + b, 0));
   }
-  return labeled.join(" · ");
+  const lastWithSize = [...parts].reverse().find((p) => p.size);
+  return lastWithSize?.size ?? "—";
+}
+
+/** Tooltip detail: per-part breakdown when useful. */
+export function formatPartsSizeDetail(parts: DownloadPart[]): string | null {
+  const labeled = parts.filter((p) => p.size).map((p) => `${p.label} ${p.size}`);
+  if (labeled.length < 2) return null;
+  const total = formatPartsSize(parts);
+  return total !== "—" ? `${labeled.join(" · ")} · ${total} total` : labeled.join(" · ");
 }
 
 /** Weighted overall % when part sizes are known; otherwise average. */
