@@ -7,6 +7,26 @@ export type FilenameMode = "auto" | "short" | "custom";
 
 export type TaskStatus = "queued" | "downloading" | "paused" | "completed" | "error";
 
+export type DownloadPhase =
+  | "queued"
+  | "downloading"
+  | "merging"
+  | "extracting"
+  | "chapters"
+  | "metadata"
+  | "thumbnail"
+  | "embedding"
+  | "postprocess"
+  | "finished";
+
+export type DownloadPart = {
+  index: number;
+  label: string;
+  size?: string;
+  progress: number;
+  done: boolean;
+};
+
 export type MediaFormat = {
   formatId: string;
   ext: string;
@@ -98,6 +118,12 @@ export type DownloadTask = {
   options: DownloadOptions;
   /** Absolute path to the primary output file when known */
   outputPath?: string;
+  /** High-level stage shown in the queue (download vs merge/metadata/…) */
+  phase?: DownloadPhase;
+  /** Short human label for the current phase */
+  phaseLabel?: string;
+  /** Per-stream download parts (video/audio) with sizes */
+  parts?: DownloadPart[];
   createdAt: number;
 };
 

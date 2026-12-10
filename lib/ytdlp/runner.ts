@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
 import { buildArgs, formatCookiesFromBrowser } from "./buildArgs";
 import { mediaFromJson, seedMetaFromJson } from "./mediaFromJson";
-import { parseProgressLine } from "./parseProgress";
+import {
+  formatPartsSize,
+  labelDownloadPart,
+  overallPartProgress,
+  parseYtDlpLine,
+} from "./parseProgress";
 import { resolveOutputTemplate } from "./filename";
 import {
   defaultJsRuntimes,
@@ -14,12 +19,16 @@ import {
   addTask,
   appendLog,
   formatLabelFromOptions,
+  getStoredTask,
   setTaskProcess,
+  toPublicTask,
   updateTask,
 } from "./taskStore";
 import type {
   AnalyzeRequest,
   DownloadOptions,
+  DownloadPart,
+  DownloadPhase,
   DownloadTask,
   MediaInfo,
 } from "./types";
@@ -183,6 +192,9 @@ export async function startDownloadTask(
     eta: "—",
     size: "—",
     status: "downloading",
+    phase: "downloading",
+    phaseLabel: "Starting…",
+    parts: [],
     formatLabel: formatLabelFromOptions(options),
     logs: [`[studio] spawn ${bin} ${args.join(" ")}`],
     options,
@@ -192,6 +204,20 @@ export async function startDownloadTask(
   setTaskProcess(task.id, child);
 
   let buffer = "";
+  let parts: DownloadPart[] = [];
+  let phase: DownloadPhase = "downloading";
+  let phaseLabel = "Starting…";
+
+  const publishParts = (extra: Partial<DownloadTask> = {}) => {
+    updateTask(task.id, {
+      parts: parts.map((p) => ({ ...p })),
+      size: formatPartsSize(parts),
+      phase,
+      phaseLabel,
+      ...extra,
+    });
+  };
+
   const onChunk = (chunk: Buffer, stream: "stdout" | "stderr") => {
     const text = chunk.toString();
     buffer += text;
@@ -201,34 +227,105 @@ export async function startDownloadTask(
       const trimmed = line.trim();
       if (!trimmed) continue;
       appendLog(task.id, trimmed);
-      const progress = parseProgressLine(trimmed);
-      if (progress) {
-        updateTask(task.id, {
-          ...(progress.progress != null
-            ? { progress: progress.progress }
-            : {}),
-          ...(progress.speed ? { speed: progress.speed } : {}),
-          ...(progress.eta ? { eta: progress.eta } : {}),
-          ...(progress.size ? { size: progress.size } : {}),
+
+      const parsed = parseYtDlpLine(trimmed);
+      if (!parsed) continue;
+
+      if (parsed.kind === "destination" || parsed.kind === "already") {
+        const path = parsed.path;
+        const idx = parts.length;
+        const label = labelDownloadPart(path, idx, parts);
+        parts = [
+          ...parts.map((p) =>
+            p.done ? p : { ...p, progress: 100, done: true },
+          ),
+          { index: idx, label, progress: 0, done: false },
+        ];
+        phase = "downloading";
+        phaseLabel =
+          parts.length > 1
+            ? `Downloading ${label} (${idx + 1}/${parts.length})…`
+            : `Downloading ${label}…`;
+        publishParts({
+          outputPath: path,
+          progress: overallPartProgress(parts),
+          speed: "—",
+          eta: "—",
         });
+        appendLog(task.id, `[studio] writing ${path}`);
+        continue;
       }
-      // Capture destination / merged output path
-      const dest = trimmed.match(/\[download\] Destination: (.+)/i);
-      if (dest) {
-        updateTask(task.id, { outputPath: dest[1] });
-        appendLog(task.id, `[studio] writing ${dest[1]}`);
+
+      if (parsed.kind === "merged") {
+        phase = "merging";
+        phaseLabel = "Merging formats…";
+        parts = parts.map((p) => ({ ...p, progress: 100, done: true }));
+        publishParts({
+          outputPath: parsed.path,
+          progress: 100,
+          speed: "—",
+          eta: "—",
+        });
+        continue;
       }
-      const merged = trimmed.match(
-        /\[Merger\] Merging formats into "(.+)"/i,
-      );
-      if (merged) {
-        updateTask(task.id, { outputPath: merged[1] });
+
+      if (parsed.kind === "phase") {
+        phase = parsed.phase;
+        phaseLabel = parsed.phaseLabel;
+        parts = parts.map((p) =>
+          p.done ? p : { ...p, progress: 100, done: true },
+        );
+        publishParts({
+          progress: 100,
+          speed: "—",
+          eta: "—",
+        });
+        continue;
       }
-      const already = trimmed.match(
-        /\[download\] (.+) has already been downloaded/i,
-      );
-      if (already && !already[1].includes("%")) {
-        updateTask(task.id, { outputPath: already[1] });
+
+      if (parsed.kind === "progress") {
+        if (!parts.length) {
+          parts = [
+            {
+              index: 0,
+              label: "Download",
+              progress: parsed.progress ?? 0,
+              done: false,
+              ...(parsed.size ? { size: parsed.size } : {}),
+            },
+          ];
+          phase = "downloading";
+          phaseLabel = "Downloading…";
+        } else {
+          const last = parts[parts.length - 1];
+          parts = [
+            ...parts.slice(0, -1),
+            {
+              ...last,
+              ...(parsed.progress != null
+                ? { progress: parsed.progress }
+                : {}),
+              ...(parsed.size ? { size: parsed.size } : {}),
+              done: Boolean(parsed.finishedPart) || last.done,
+            },
+          ];
+          const cur = parts[parts.length - 1];
+          phase = "downloading";
+          phaseLabel =
+            parts.length > 1
+              ? `Downloading ${cur.label} (${cur.index + 1}/${parts.length})…`
+              : `Downloading ${cur.label}…`;
+        }
+
+        publishParts({
+          progress: overallPartProgress(parts),
+          ...(parsed.speed ? { speed: parsed.speed } : {}),
+          ...(parsed.eta
+            ? { eta: parsed.eta }
+            : parsed.finishedPart
+              ? { eta: "—" }
+              : {}),
+        });
       }
     }
     void stream;
@@ -259,11 +356,17 @@ export async function startDownloadTask(
       return;
     }
     if (code === 0) {
+      parts = parts.map((p) => ({ ...p, progress: 100, done: true }));
+      const sizeSummary = formatPartsSize(parts);
       updateTask(task.id, {
         status: "completed",
         progress: 100,
         speed: "0 B/s",
         eta: "Finished",
+        phase: "finished",
+        phaseLabel: "Finished",
+        parts: parts.map((p) => ({ ...p })),
+        ...(sizeSummary !== "—" ? { size: sizeSummary } : {}),
       });
       appendLog(task.id, "[studio] download finished");
     } else {
@@ -271,26 +374,14 @@ export async function startDownloadTask(
         status: "error",
         eta: "Error",
         speed: "0 B/s",
+        phaseLabel: "Failed",
       });
       appendLog(task.id, `[studio] yt-dlp exited with code ${code}`);
     }
   });
 
-  return {
-    id: task.id,
-    title: task.title,
-    uploader: task.uploader,
-    thumbnail: task.thumbnail,
-    progress: task.progress,
-    speed: task.speed,
-    eta: task.eta,
-    size: task.size,
-    status: task.status,
-    formatLabel: task.formatLabel,
-    logs: task.logs,
-    options: task.options,
-    createdAt: task.createdAt,
-  };
+  const stored = getStoredTask(task.id);
+  return stored ? toPublicTask(stored) : task;
 }
 
 /** Best-effort metadata seed without blocking download start too long */

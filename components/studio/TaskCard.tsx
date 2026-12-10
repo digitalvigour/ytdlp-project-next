@@ -12,6 +12,34 @@ type Props = {
   onDelete: () => void;
 };
 
+function statusPrimary(task: DownloadTask): string {
+  if (task.status === "completed") return "Completed";
+  if (task.status === "error") return "Cancelled / error";
+  if (task.phase && task.phase !== "downloading" && task.phase !== "queued") {
+    return task.phaseLabel || "Post-processing…";
+  }
+  if (task.parts && task.parts.length > 1) {
+    const cur = task.parts[task.parts.length - 1];
+    return `${cur.label} ${cur.progress}% · ${cur.index + 1}/${task.parts.length}`;
+  }
+  if (task.phaseLabel && task.progress === 0) return task.phaseLabel;
+  return `${task.progress}%`;
+}
+
+function statusSecondary(task: DownloadTask): string {
+  if (task.status === "completed") {
+    return task.size && task.size !== "—" ? task.size : "Done";
+  }
+  if (task.status === "error") {
+    return task.eta === "Cancelled" ? "Cancelled" : "Failed";
+  }
+  if (task.phase && task.phase !== "downloading" && task.phase !== "queued") {
+    return task.size && task.size !== "—" ? task.size : "Working…";
+  }
+  const speedEta = `${task.speed} · ETA ${task.eta}`;
+  return speedEta;
+}
+
 export function TaskCard({
   task,
   onCancel,
@@ -23,6 +51,17 @@ export function TaskCard({
   const completed = task.status === "completed";
   const failed = task.status === "error";
   const active = task.status === "downloading" || task.status === "queued";
+  const postprocess =
+    active &&
+    task.phase != null &&
+    task.phase !== "downloading" &&
+    task.phase !== "queued";
+  const sizeLine =
+    task.parts && task.parts.some((p) => p.size)
+      ? task.size
+      : active && task.size && task.size !== "—"
+        ? task.size
+        : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-4 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-4 lg:flex-row lg:items-center lg:justify-between">
@@ -56,25 +95,27 @@ export function TaskCard({
         </div>
       </div>
 
-      <div className="min-w-0 w-full space-y-1.5 lg:w-56 lg:shrink-0">
+      <div className="min-w-0 w-full space-y-1.5 lg:w-72 lg:shrink-0">
         <div className="flex justify-between gap-2 font-mono text-[11px]">
           <span
-            className={`shrink-0 ${
+            className={`min-w-0 truncate ${
               completed
                 ? "font-medium text-[var(--success)]"
                 : failed
                   ? "font-medium text-red-400"
-                  : "text-[var(--foreground)]"
+                  : postprocess
+                    ? "font-medium text-sky-400"
+                    : "text-[var(--foreground)]"
             }`}
+            title={statusPrimary(task)}
           >
-            {completed
-              ? "Completed"
-              : failed
-                ? "Cancelled / error"
-                : `${task.progress}%`}
+            {statusPrimary(task)}
           </span>
-          <span className="min-w-0 truncate text-right text-[var(--muted)]">
-            {completed ? task.size : `${task.speed} · ETA ${task.eta}`}
+          <span
+            className="min-w-0 truncate text-right text-[var(--muted)]"
+            title={statusSecondary(task)}
+          >
+            {statusSecondary(task)}
           </span>
         </div>
         <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface)]">
@@ -84,11 +125,21 @@ export function TaskCard({
                 ? "bg-[var(--success)]"
                 : failed
                   ? "bg-red-500"
-                  : "bg-[var(--accent)]"
-            }`}
+                  : postprocess
+                    ? "bg-sky-400"
+                    : "bg-[var(--accent)]"
+            } ${postprocess ? "animate-pulse" : ""}`}
             style={{ width: `${task.progress}%` }}
           />
         </div>
+        {sizeLine && active && !postprocess ? (
+          <div
+            className="truncate font-mono text-[10px] text-[var(--muted)]"
+            title={sizeLine}
+          >
+            {sizeLine}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 self-end lg:self-auto">
